@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Itinéraire Gravel</title>
+<meta name="claude:search" content="Planificateur d'itinéraires vélo gravel sur carte, dans l'esprit de Komoot en plus simple. On place des points ou on génère une boucle d'une distance donnée, on dose la part de chemins, puis on lit distance, dénivelé, profil d'altitude, surfaces et durée estimée, avec export GPX et parcours enregistrés.">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: outil de terrain, net et calme
+   IDEA: une carte d'état-major avec sa légende en marge
+   PICTURE: la carte elle-même, tracé magenta coloré par surface
+   COLOUR and TYPE: terre #fbfbf2, encre #13242e, tracé #d6127e ; Overpass
+   LAYOUT: carte pleine largeur, panneau légende à droite (bas sur mobile) */
+:root{color-scheme:light dark;--bg:light-dark(#fbfbf2,#0d1c24);--panel:light-dark(#ffffff,#132a35);--ink:light-dark(#13242e,#e6eef0);--mute:light-dark(#5b6b72,#93a8b0);--line:light-dark(#dfe3d6,#24414e);--acc:#d6127e;--asph:#6b7780;--grav:#c98a2b;--dirt:#7a4a1e;--unk:#b9c2c6}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
+button,input,select{font:inherit;font-size:16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.app{display:grid;grid-template-columns:minmax(0,1fr) 380px;height:100dvh}
+#map{height:100%;background:#bfe3ee}
+.side{overflow-y:auto;border-left:1px solid var(--line);background:var(--panel);padding:16px 18px 40px}
+h1{font-size:24px;font-weight:800;line-height:1.05;margin:0 0 4px}
+.sub{color:var(--mute);font-size:14px;margin:0 0 14px}
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.tabs button{flex:1}
+.btn{min-height:44px;padding:8px 12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;cursor:pointer;font-weight:600}
+.btn.on,.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.row>*{flex:1 1 auto}
+label{font-size:14px;color:var(--mute);display:block}
+input[type=number],input[type=text],select{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
+.ticks{display:flex;justify-content:space-between;font-size:13px;color:var(--mute)}
+.hint{font-size:14px;color:var(--mute);margin:6px 0}
+.sec{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
+.sec h2{font-size:17px;margin:0 0 8px}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.kpi b{display:block;font-size:clamp(20px,5vw,26px);font-weight:800;white-space:nowrap}
+.kpi span{font-size:13px;color:var(--mute)}
+.bar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--line);margin:6px 0}
+.leg{display:grid;grid-template-columns:14px 1fr auto auto;gap:4px 8px;font-size:14px;align-items:center}
+.leg i{width:12px;height:12px;border-radius:3px}
+.leg .n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.fig{position:relative;height:150px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.saved{list-style:none;padding:0;margin:0}
+.saved li{display:flex;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.saved li span{flex:1;font-size:14px}
+.saved .btn{min-height:40px;padding:6px 10px}
+.msg{font-size:14px;padding:8px 10px;border-radius:8px;background:light-dark(#fdeef6,#3a1428);margin:8px 0;display:none}
+.wp{background:var(--acc);color:#fff;border:2px solid #fff;border-radius:50%;width:26px!important;height:26px!important;display:grid;place-items:center;font:700 13px Overpass,sans-serif;box-shadow:0 1px 4px #0006}
+.wp.home{background:#13242e}
+@media(max-width:800px){.app{grid-template-columns:1fr;grid-template-rows:55dvh auto;height:auto}#map{height:55dvh}.side{border-left:0;border-top:1px solid var(--line)}}
+</style>
+<div class="app">
+  <div id="map"></div>
+  <aside class="side">
+    <h1>Itinéraire gravel</h1>
+    <p class="sub">Calcul BRouter · fond CyclOSM (OpenStreetMap)</p>
+
+    <div class="tabs">
+      <button class="btn on" id="tPts">Points</button>
+      <button class="btn" id="tLoop">Boucle auto</button>
+    </div>
+
+    <div id="pPts">
+      <p class="hint">Touche la carte pour placer départ, étapes et arrivée. Glisse un point pour le déplacer, touche-le pour le supprimer.</p>
+      <div class="row"><button class="btn" id="undo">Annuler le dernier</button><button class="btn" id="back">Retour au départ</button><button class="btn" id="clear">Effacer</button></div>
+    </div>
+    <div id="pLoop" hidden>
+      <p class="hint">Touche la carte pour placer le point de départ (ou utilise ta position).</p>
+      <div class="row">
+        <div><label for="dist">Distance visée (km)</label><input type="number" id="dist" value="60" min="5" max="300" step="5"></div>
+        <div><label for="dir">Direction</label><select id="dir"><option value="r">Au hasard</option><option value="0">Nord</option><option value="90">Est</option><option value="180">Sud</option><option value="270">Ouest</option></select></div>
+      </div>
+      <div class="row"><button class="btn pri" id="gen">Générer la boucle</button><button class="btn" id="geo">Ma position</button></div>
+    </div>
+
+    <div class="sec">
+      <h2>Part de chemins</h2>
+      <input type="range" id="lvl" min="0" max="2" step="1" value="1" aria-label="Part de chemins">
+      <div class="ticks"><span>Roulant</span><span>Mixte</span><span>Engagé</span></div>
+      <p class="hint" id="lvlTxt"></p>
+    </div>
+
+    <div class="msg" id="msg"></div>
+
+    <div class="sec" id="res" hidden>
+      <h2>Parcours</h2>
+      <div class="kpis">
+        <div class="kpi"><b id="kD">–</b><span>distance</span></div>
+        <div class="kpi"><b id="kU">–</b><span>dénivelé +</span></div>
+        <div class="kpi"><b id="kT">–</b><span>durée estimée</span></div>
+      </div>
+      <div class="fig"><svg id="prof" aria-label="Profil d'altitude"></svg></div>
+      <h2>Surfaces</h2>
+      <div class="bar" id="sBar"></div>
+      <div class="leg" id="sLeg"></div>
+      <div class="row" style="margin-top:12px"><button class="btn pri" id="gpx">Exporter GPX</button><button class="btn" id="save">Enregistrer</button></div>
+    </div>
+
+    <div class="sec">
+      <h2>Durée estimée</h2>
+      <div class="row">
+        <div><label for="spd">Vitesse moyenne sur le plat (km/h)</label><input type="number" id="spd" value="20" min="5" max="45" step="0.5"></div>
+        <div><label for="vam">Montée (m de D+ par heure)</label><input type="number" id="vam" value="600" min="200" max="1500" step="50"></div>
+      </div>
+      <p class="hint">Durée = distance ÷ vitesse + D+ ÷ vitesse de montée. Hors pauses.</p>
+    </div>
+
+    <div class="sec">
+      <h2>Parcours enregistrés</h2>
+      <ul class="saved" id="list"></ul>
+      <p class="hint" id="empty">Aucun parcours enregistré pour l'instant.</p>
+    </div>
+  </aside>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const PROFILES=[
+  {id:'trekking',txt:'Roulant : privilégie routes calmes et pistes bien stabilisées.'},
+  {id:'gravel',txt:'Mixte : profil gravel BRouter, cherche pistes et chemins carrossables.'},
+  {id:'mtb',txt:'Engagé : profil VTT, accepte sentiers et chemins cassants.'}];
+const SURF=[
+  {k:'asph',n:'Asphalte',c:'var(--asph)',h:'#6b7780'},
+  {k:'grav',n:'Gravier / compacté',c:'var(--grav)',h:'#c98a2b'},
+  {k:'dirt',n:'Terre / sentier',c:'var(--dirt)',h:'#7a4a1e'},
+  {k:'unk',n:'Non renseigné',c:'var(--unk)',h:'#b9c2c6'}];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+const map=L.map('map',{zoomControl:true}).setView([43.8128,4.9897],12);
+L.tileLayer('https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png',{maxZoom:20,attribution:'&copy; contributeurs <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · CyclOSM · routage BRouter'}).addTo(map);
+
+let mode='pts',pts=[],markers=[],routeLayer=L.layerGroup().addTo(map),hover=null,last=null,loopStart=null,loopMarker=null;
+
+function icon(i,home){return L.divIcon({className:'',html:`<div class="wp${home?' home':''}">${home?'D':i+1}</div>`,iconSize:[26,26],iconAnchor:[13,13]})}
+function drawMarkers(){
+  markers.forEach(m=>map.removeLayer(m));markers=[];
+  if(mode!=='pts')return;
+  pts.forEach((p,i)=>{
+    const m=L.marker(p,{icon:icon(i,i===0),draggable:true}).addTo(map);
+    m.on('dragend',e=>{pts[i]=e.target.getLatLng();route()});
+    m.on('click',()=>{pts.splice(i,1);drawMarkers();route()});
+    markers.push(m)});
+}
+function setLoopStart(ll){
+  loopStart=ll;if(loopMarker)map.removeLayer(loopMarker);
+  loopMarker=L.marker(ll,{icon:icon(0,true),draggable:true}).addTo(map);
+  loopMarker.on('dragend',e=>loopStart=e.target.getLatLng());
+}
+map.on('click',e=>{
+  if(mode==='pts'){pts.push(e.latlng);drawMarkers();route()}
+  else setLoopStart(e.latlng);
+});
+
+function setMode(m){
+  mode=m;$('tPts').classList.toggle('on',m==='pts');$('tLoop').classList.toggle('on',m==='loop');
+  $('pPts').hidden=m!=='pts';$('pLoop').hidden=m!=='loop';
+  if(m==='pts'){if(loopMarker){map.removeLayer(loopMarker);loopMarker=null}drawMarkers()}
+  else{drawMarkers();if(!loopStart&&pts[0])setLoopStart(pts[0]);else if(loopStart)setLoopStart(loopStart)}
+}
+$('tPts').onclick=()=>setMode('pts');$('tLoop').onclick=()=>setMode('loop');
+$('undo').onclick=()=>{pts.pop();drawMarkers();route()};
+$('back').onclick=()=>{if(pts.length>1){pts.push(pts[0]);drawMarkers();route()}};
+$('clear').onclick=()=>{pts=[];drawMarkers();clearRoute()};
+
+function msg(t){const m=$('msg');m.textContent=t||'';m.style.display=t?'block':'none'}
+function profile(){return PROFILES[+$('lvl').value].id}
+function lvlTxt(){$('lvlTxt').textContent=PROFILES[+$('lvl').value].txt}
+$('lvl').oninput=()=>{lvlTxt();store.set('gv_lvl',$('lvl').value)};
+$('lvl').onchange=()=>{if(mode==='pts')route();else if(last&&last.loop)genLoop(last.loop.bearing)};
+['spd','vam'].forEach(id=>$(id).onchange=()=>{store.set('gv_'+id,$(id).value);if(last)render(last)});
+
+async function brouter(list,prof){
+  const ll=list.map(p=>`${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join('|');
+  const r=await fetch(`https://brouter.de/brouter?lonlats=${ll}&profile=${prof}&alternativeidx=0&format=geojson`);
+  const t=await r.text();
+  if(!r.ok||t.trim()[0]!=='{')throw new Error(t.slice(0,200)||('HTTP '+r.status));
+  return JSON.parse(t);
+}
+function clearRoute(){routeLayer.clearLayers();$('res').hidden=true;last=null;msg('')}
+
+function classify(tags){
+  const t={};tags.split(' ').forEach(kv=>{const i=kv.indexOf('=');if(i>0)t[kv.slice(0,i)]=kv.slice(i+1)});
+  const s=t.surface||'',h=t.highway||'',g=t.tracktype||'';
+  if(/^(asphalt|paved|concrete|concrete:.*|paving_stones|sett|chipseal|metal|wood)$/.test(s))return'asph';
+  if(/^(gravel|fine_gravel|compacted|pebblestone|unpaved)$/.test(s))return'grav';
+  if(/^(dirt|ground|earth|grass|mud|sand|rock|woodchips|grass_paver)$/.test(s))return'dirt';
+  if(g==='grade1')return'asph';
+  if(g==='grade2'||g==='grade3')return'grav';
+  if(g==='grade4'||g==='grade5')return'dirt';
+  if(/^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service)(_link)?$/.test(h))return'asph';
+  if(h==='path'||h==='bridleway'||h==='footway')return'dirt';
+  return'unk';
+}
+function hav(a,b){const R=6371008.8,r=Math.PI/180,dLa=(b[1]-a[1])*r,dLo=(b[0]-a[0])*r;const x=Math.sin(dLa/2)**2+Math.cos(a[1]*r)*Math.cos(b[1]*r)*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
+
+function analyse(gj){
+  const f=gj.features[0],p=f.properties,coords=f.geometry.coordinates;
+  const msgs=p.messages||[];const head=msgs[0]||[];const iD=head.indexOf('Distance'),iT=head.indexOf('WayTags'),iLo=head.indexOf('Longitude'),iLa=head.indexOf('Latitude');
+  const surf={asph:0,grav:0,dirt:0,unk:0};const segs=[];
+  for(let i=1;i<msgs.length;i++){const m=msgs[i];const k=classify(m[iT]||'');surf[k]+=+m[iD];segs.push({k,lon:+m[iLo]/1e6,lat:+m[iLa]/1e6})}
+  const cum=[0];for(let i=1;i<coords.length;i++)cum.push(cum[i-1]+hav(coords[i-1],coords[i]));
+  return{coords,cum,surf,segs,len:+p['track-length'],up:+p['filtered ascend']};
+}
+function segColor(a){ // couleur de chaque point du tracé selon le message BRouter qui le couvre
+  const out=[];let s=0;
+  for(let i=0;i<a.coords.length;i++){
+    const c=a.coords[i],g=a.segs[s];
+    out.push(g?g.k:'unk');
+    if(g&&i>0&&Math.abs(g.lon-c[0])<2e-6&&Math.abs(g.lat-c[1])<2e-6&&s<a.segs.length-1)s++;
+  }
+  return out;
+}
+function drawRoute(a){
+  routeLayer.clearLayers();
+  const col=segColor(a);const hex=Object.fromEntries(SURF.map(s=>[s.k,s.h]));
+  const all=a.coords.map(c=>[c[1],c[0]]);
+  L.polyline(all,{color:'#fff',weight:9,opacity:.9}).addTo(routeLayer);
+  let start=0;
+  for(let i=1;i<=all.length;i++){
+    if(i===all.length||col[i]!==col[start]){L.polyline(all.slice(start,i+1),{color:hex[col[start]],weight:5}).addTo(routeLayer);start=i}
+  }
+  L.polyline(all,{color:'#d6127e',weight:2,opacity:.9,dashArray:'1 9'}).addTo(routeLayer);
+  hover=L.circleMarker(all[0],{radius:7,color:'#fff',weight:3,fillColor:'#d6127e',fillOpacity:1,opacity:0}).addTo(routeLayer);
+  hover.setStyle({fillOpacity:0});
+}
+const fmtKm=m=>(m/1000).toLocaleString('fr-FR',{minimumFractionDigits:1,maximumFractionDigits:1})+' km';
+function dur(a){const h=(a.len/1000)/(+$('spd').value||20)+a.up/(+$('vam').value||600);const H=Math.floor(h),M=Math.round((h-H)*60);return M===60?`${H+1} h 00`:`${H} h ${String(M).padStart(2,'0')}`}
+
+function render(a){
+  $('res').hidden=false;
+  $('kD').textContent=fmtKm(a.len);$('kU').textContent=a.up.toLocaleString('fr-FR')+' m';$('kT').textContent=dur(a);
+  const tot=Object.values(a.surf).reduce((x,y)=>x+y,0)||1;
+  $('sBar').innerHTML=SURF.filter(s=>a.surf[s.k]>0).map(s=>`<i style="width:${a.surf[s.k]/tot*100}%;background:${s.c}"></i>`).join('');
+  $('sLeg').innerHTML=SURF.map(s=>`<i style="background:${s.c}"></i><span>${s.n}</span><span class="n">${fmtKm(a.surf[s.k])}</span><span class="n">${(a.surf[s.k]/tot*100).toLocaleString('fr-FR',{maximumFractionDigits:1})} %</span>`).join('');
+  drawProf();
+}
+const svg=$('prof');
+function drawProf(){
+  if(!last)return;const a=last;const W=svg.clientWidth,H=svg.clientHeight;if(!W)return;
+  const el=a.coords.map(c=>c[2]||0);const mn=Math.min(...el),mx=Math.max(...el);const lo=Math.floor(mn/50)*50,hi=Math.max(lo+50,Math.ceil(mx/50)*50);
+  const L0=34,B=18,T=6;const X=d=>L0+d/a.cum[a.cum.length-1]*(W-L0-4),Y=e=>T+(1-(e-lo)/(hi-lo))*(H-T-B);
+  let path='';const step=Math.max(1,Math.floor(el.length/600));
+  for(let i=0;i<el.length;i+=step)path+=(i?'L':'M')+X(a.cum[i]).toFixed(1)+','+Y(el[i]).toFixed(1);
+  path+='L'+X(a.cum[a.cum.length-1]).toFixed(1)+','+Y(el[el.length-1]).toFixed(1);
+  const area=path+`L${W-4},${H-B}L${L0},${H-B}Z`;
+  const km=a.cum[a.cum.length-1]/1000;const tick=km>80?20:km>30?10:km>12?5:km>5?2:1;let xt='';
+  for(let k=0;k<=km;k+=tick)xt+=`<text x="${X(k*1000)}" y="${H-4}" font-size="11" text-anchor="middle" fill="currentColor" opacity=".6">${k}</text>`;
+  svg.innerHTML=`<path d="${area}" fill="#d6127e" opacity=".18"/><path d="${path}" fill="none" stroke="#d6127e" stroke-width="2"/>
+  <text x="2" y="${Y(hi)+10}" font-size="11" fill="currentColor" opacity=".6">${hi} m</text><text x="2" y="${Y(lo)}" font-size="11" fill="currentColor" opacity=".6">${lo} m</text>
+  ${xt}<line id="cur" y1="${T}" y2="${H-B}" stroke="currentColor" opacity="0"/><text id="curT" y="${T+12}" font-size="12" fill="currentColor"></text>`;
+  svg._X=X;svg._L0=L0;svg._W=W;
+}
+const roP=new ResizeObserver(drawProf);roP.observe(svg);
+function profMove(e){
+  if(!last||!svg._X)return;const r=svg.getBoundingClientRect();const x=(e.touches?e.touches[0].clientX:e.clientX)-r.left;
+  const d=Math.max(0,Math.min(1,(x-svg._L0)/(svg._W-svg._L0-4)))*last.cum[last.cum.length-1];
+  let i=last.cum.findIndex(c=>c>=d);if(i<0)i=last.cum.length-1;const c=last.coords[i];
+  hover.setLatLng([c[1],c[0]]).setStyle({fillOpacity:1,opacity:1});
+  const l=svg.querySelector('#cur'),t=svg.querySelector('#curT');const xx=svg._X(last.cum[i]);
+  l.setAttribute('x1',xx);l.setAttribute('x2',xx);l.setAttribute('opacity',.5);
+  t.textContent=`${fmtKm(last.cum[i])} · ${Math.round(c[2]||0)} m`;t.setAttribute('x',Math.min(xx+4,svg._W-120));
+}
+svg.addEventListener('pointermove',profMove);svg.addEventListener('touchmove',profMove,{passive:true});
+
+let seq=0;
+async function route(){
+  if(pts.length<2){clearRoute();return}
+  const my=++seq;msg('Calcul en cours…');
+  try{const gj=await brouter(pts,profile());if(my!==seq)return;last=analyse(gj);last.pts=pts.slice();last.prof=profile();drawRoute(last);render(last);msg('')}
+  catch(e){if(my===seq)msg('Calcul impossible : '+e.message)}
+}
+
+function offset(ll,distM,brg){const R=6371008.8,r=Math.PI/180,d=distM/R,b=brg*r,la=ll.lat*r,lo=ll.lng*r;
+  const la2=Math.asin(Math.sin(la)*Math.cos(d)+Math.cos(la)*Math.sin(d)*Math.cos(b));
+  const lo2=lo+Math.atan2(Math.sin(b)*Math.sin(d)*Math.cos(la),Math.cos(d)-Math.sin(la)*Math.sin(la2));return L.latLng(la2/r,lo2/r)}
+function loopPts(c,target,brg,k){
+  const rad=target/(2*Math.PI)*k;const ctr=offset(c,rad,brg);
+  return[c,offset(ctr,rad,brg-90),offset(ctr,rad,brg),offset(ctr,rad,brg+90),c];
+}
+async function genLoop(fixedBrg){
+  if(!loopStart){msg('Place d\'abord le point de départ sur la carte.');return}
+  const target=(+$('dist').value||60)*1000;const dv=$('dir').value;
+  const brg=fixedBrg!=null?fixedBrg:(dv==='r'?Math.random()*360:+dv);
+  const my=++seq;msg('Génération de la boucle…');
+  try{
+    let k=0.72,gj=null,a=null;
+    for(let tries=0;tries<3;tries++){
+      gj=await brouter(loopPts(loopStart,target,brg,k),profile());if(my!==seq)return;a=analyse(gj);
+      const ratio=a.len/target;if(Math.abs(ratio-1)<=0.08)break;k=k/ratio;
+    }
+    last=a;last.loop={bearing:brg,target};last.pts=[loopStart];last.prof=profile();drawRoute(a);render(a);
+    map.fitBounds(L.latLngBounds(a.coords.map(c=>[c[1],c[0]])),{padding:[20,20]});
+    const ecart=(a.len-target)/target*100;
+    msg(Math.abs(ecart)>8?`Boucle obtenue à ${fmtKm(a.len)} pour ${fmtKm(target)} visés (écart ${ecart.toLocaleString('fr-FR',{maximumFractionDigits:1})} %). Relance pour une autre variante.`:'');
+  }catch(e){if(my===seq)msg('Génération impossible : '+e.message)}
+}
+$('gen').onclick=()=>genLoop(null);
+$('geo').onclick=()=>{if(!navigator.geolocation){msg('Position indisponible dans ce navigateur.');return}
+  navigator.geolocation.getCurrentPosition(p=>{const ll=L.latLng(p.coords.latitude,p.coords.longitude);setLoopStart(ll);map.setView(ll,13)},()=>msg('Position refusée ou indisponible : place le départ à la main.'))};
+
+function gpxText(name,a){
+  const pts=a.coords.map(c=>`<trkpt lat="${c[1].toFixed(6)}" lon="${c[0].toFixed(6)}"><ele>${(c[2]||0).toFixed(1)}</ele></trkpt>`).join('\n');
+  return`<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Itineraire Gravel" xmlns="http://www.topografix.com/GPX/1/1">\n<metadata><name>${esc(name)}</name></metadata>\n<trk><name>${esc(name)}</name><trkseg>\n${pts}\n</trkseg></trk>\n</gpx>`;
+}
+function download(name,a){
+  const blob=new Blob([gpxText(name,a)],{type:'application/gpx+xml'});const u=URL.createObjectURL(blob);
+  const l=document.createElement('a');l.href=u;l.download=name.replace(/[^\p{L}\p{N} _-]/gu,'').trim().replace(/\s+/g,'_')+'.gpx';document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);
+}
+const defName=()=>`Gravel ${fmtKm(last.len)} ${new Date().toLocaleDateString('fr-FR')}`;
+$('gpx').onclick=()=>{if(last)download(defName(),last)};
+
+let saved=store.get('gv_saved',[]);
+function listSaved(){
+  $('empty').hidden=saved.length>0;
+  $('list').innerHTML=saved.map((s,i)=>`<li><span>${esc(s.name)}<br><small>${esc(fmtKm(s.a.len))} · ${esc(s.a.up)} m D+</small></span><button class="btn" data-o="${i}">Ouvrir</button><button class="btn" data-g="${i}">GPX</button><button class="btn" data-x="${i}" aria-label="Supprimer">✕</button></li>`).join('');
+}
+$('save').onclick=()=>{if(!last)return;
+  const name=defName();
+  saved.unshift({name,a:{coords:last.coords,cum:last.cum,surf:last.surf,segs:last.segs,len:last.len,up:last.up,pts:(last.pts||[]).map(p=>[p.lat,p.lng]),prof:last.prof,loop:last.loop||null}});
+  store.set('gv_saved',saved);listSaved();msg('Parcours enregistré sur cet appareil.');
+};
+$('list').onclick=e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.x!=null){saved.splice(+b.dataset.x,1);store.set('gv_saved',saved);listSaved();return}
+  const s=saved[+(b.dataset.o??b.dataset.g)];if(!s)return;
+  if(b.dataset.g!=null){download(s.name,s.a);return}
+  last=Object.assign({},s.a,{pts:s.a.pts.map(p=>L.latLng(p[0],p[1]))});
+  if(!last.loop){setMode('pts');pts=last.pts.slice();drawMarkers()}else{setMode('loop');setLoopStart(last.pts[0])}
+  drawRoute(last);render(last);map.fitBounds(L.latLngBounds(last.coords.map(c=>[c[1],c[0]])),{padding:[20,20]});msg('');
+};
+
+$('lvl').value=store.get('gv_lvl','1');$('spd').value=store.get('gv_spd','20');$('vam').value=store.get('gv_vam','600');
+lvlTxt();listSaved();
+}
+</script>
+</body>
+</html>
