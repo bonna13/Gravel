@@ -340,9 +340,10 @@ function drawRoute(a){
   const col=segColor(a);const hex=Object.fromEntries((colorBy==='road'?ROADS:SURF).map(s=>[s.k,s.h]));
   const all=a.coords.map(c=>[c[1],c[0]]);
   L.polyline(all,{color:'#fff',weight:9,opacity:.9}).addTo(routeLayer);
-  let start=0;
-  for(let i=1;i<=all.length;i++){
-    if(i===all.length||col[i]!==col[start]){L.polyline(all.slice(start,i+1),{color:hex[col[start]],weight:5}).addTo(routeLayer);start=i}
+  // le tronçon i-1 → i prend la couleur du point i (fin du segment BRouter qui le couvre)
+  let start=1;
+  for(let i=2;i<=all.length;i++){
+    if(i===all.length||col[i]!==col[start]){L.polyline(all.slice(start-1,i),{color:hex[col[start]],weight:5}).addTo(routeLayer);start=i}
   }
   mapLegend(a);
   hover=L.circleMarker(all[0],{radius:7,color:'#fff',weight:3,fillColor:'#fc4c02',fillOpacity:1,opacity:0}).addTo(routeLayer);
