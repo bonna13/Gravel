@@ -59,6 +59,8 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
 .saved li{display:flex;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
 .saved li span{flex:1;font-size:14px}
 .saved .btn{min-height:40px;padding:6px 10px}
+.star{color:#fc4c02}.saved .fav{font-size:20px;line-height:1;color:var(--mute)}.saved .fav.is{color:#fc4c02}
+.saved li span small{color:var(--mute)}
 .msg{font-size:14px;padding:8px 10px;border-radius:8px;background:light-dark(#fff1ea,#3a1d10);margin:8px 0;display:none}
 .wp{background:var(--acc);color:#fff;border:2px solid #fff;border-radius:50%;width:26px!important;height:26px!important;display:grid;place-items:center;font:700 13px Inter,Arial,sans-serif;box-shadow:0 1px 4px #0006}
 .wp.home{background:#242428}
@@ -80,7 +82,8 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
   <div id="map"></div>
   <aside class="side">
     <div class="top"><h1>Itinéraire gravel</h1>
-    <p class="sub" style="margin:0">Calcul BRouter · fond CyclOSM (OpenStreetMap)</p></div>
+    <p class="sub" style="margin:0">Calcul BRouter · fond CyclOSM (OpenStreetMap)</p>
+    <button class="btn" id="goFav" style="margin-top:10px;width:100%"><span class="star">★</span> Mes favoris</button></div>
 
     <div class="sec" style="margin-top:0">
       <h2>Maison</h2>
@@ -139,7 +142,9 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
       <div class="bar" id="rBar"></div>
       <div class="leg" id="rLeg"></div>
       <details class="hint"><summary>Barème de la note</summary><p id="scaleTxt"></p></details>
-      <div class="row" style="margin-top:12px"><button class="btn pri" id="gpx">Exporter GPX</button><button class="btn" id="save">Enregistrer</button></div>
+      <div style="margin-top:12px"><label for="rName">Nom du parcours</label><input type="text" id="rName" maxlength="60" placeholder="Ex. Boucle des Alpilles"></div>
+      <div class="row"><button class="btn" id="save">Enregistrer</button><button class="btn" id="saveFav"><span class="star">★</span> Ajouter aux favoris</button></div>
+      <div class="row" style="margin-top:0"><button class="btn pri" id="gpx">Exporter GPX</button></div>
     </div>
 
     <div class="sec">
@@ -151,8 +156,9 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
       <p class="hint">Durée = distance ÷ vitesse + D+ ÷ vitesse de montée. Hors pauses.</p>
     </div>
 
-    <div class="sec">
-      <h2>Parcours enregistrés</h2>
+    <div class="sec" id="savedSec">
+      <h2>Mes parcours</h2>
+      <div class="tabs"><button class="btn" id="fFav">Favoris</button><button class="btn" id="fAll">Tous</button></div>
       <ul class="saved" id="list"></ul>
       <p class="hint" id="empty">Aucun parcours enregistré pour l'instant.</p>
     </div>
@@ -448,24 +454,40 @@ function download(name,a){
 const defName=()=>`Gravel ${fmtKm(last.len)} ${new Date().toLocaleDateString('fr-FR')}`;
 $('gpx').onclick=()=>{if(last)download(defName(),last)};
 
-let saved=store.get('gv_saved',[]);
+let saved=store.get('gv_saved',[]);let filt=store.get('gv_filt','fav');
+function persist(){store.set('gv_saved',saved);listSaved()}
+function noteOf(a){if(!a.roads)return'';const rt=Object.values(a.roads).reduce((x,y)=>x+y,0)||1;return ' · Safe '+(ROADS.reduce((x,R)=>x+a.roads[R.k]*R.s,0)/rt).toLocaleString('fr-FR',{minimumFractionDigits:1,maximumFractionDigits:1})}
 function listSaved(){
-  $('empty').hidden=saved.length>0;
-  $('list').innerHTML=saved.map((s,i)=>`<li><span>${esc(s.name)}<br><small>${esc(fmtKm(s.a.len))} · ${esc(s.a.up)} m D+</small></span><button class="btn" data-o="${i}">Ouvrir</button><button class="btn" data-g="${i}">GPX</button><button class="btn" data-x="${i}" aria-label="Supprimer">✕</button></li>`).join('');
+  const nf=saved.filter(x=>x.fav).length;
+  $('fFav').textContent=`Favoris (${nf})`;$('fAll').textContent=`Tous (${saved.length})`;
+  $('fFav').classList.toggle('on',filt==='fav');$('fAll').classList.toggle('on',filt==='all');
+  const rows=saved.map((s,i)=>[s,i]).filter(([s])=>filt==='all'||s.fav);
+  $('empty').hidden=rows.length>0;
+  $('empty').textContent=filt==='fav'?'Aucun favori : touche « Ajouter aux favoris » sous un parcours, ou l\'étoile d\'un parcours enregistré.':'Aucun parcours enregistré pour l\'instant.';
+  $('list').innerHTML=rows.map(([s,i])=>`<li><button class="btn fav${s.fav?' is':''}" data-f="${i}" aria-label="${s.fav?'Retirer des favoris':'Ajouter aux favoris'}">${s.fav?'★':'☆'}</button><span>${esc(s.name)}<br><small>${esc(fmtKm(s.a.len))} · ${esc(s.a.up)} m D+${esc(noteOf(s.a))}</small></span><button class="btn" data-o="${i}">Ouvrir</button><button class="btn" data-g="${i}">GPX</button><button class="btn" data-x="${i}" aria-label="Supprimer">✕</button></li>`).join('');
 }
-$('save').onclick=()=>{if(!last)return;
-  const name=defName();
-  saved.unshift({name,a:{coords:last.coords,cum:last.cum,surf:last.surf,roads:last.roads,segs:last.segs,len:last.len,up:last.up,pts:(last.pts||[]).map(p=>[p.lat,p.lng]),prof:last.prof,loop:last.loop||null}});
-  store.set('gv_saved',saved);listSaved();msg('Parcours enregistré sur cet appareil.');
-};
+function saveRoute(fav){if(!last)return;
+  const name=($('rName').value||'').trim()||defName();
+  saved.unshift({name,fav,a:{coords:last.coords,cum:last.cum,surf:last.surf,roads:last.roads,segs:last.segs,len:last.len,up:last.up,pts:(last.pts||[]).map(p=>[p.lat,p.lng]),prof:last.prof,loop:last.loop||null}});
+  try{localStorage.setItem('gv_saved',JSON.stringify(saved))}catch(e){saved.shift();msg('Mémoire du navigateur pleine : supprime des parcours puis réessaie.');return}
+  if(fav)filt='fav';listSaved();$('rName').value='';msg(fav?`« ${name} » ajouté aux favoris.`:`« ${name} » enregistré.`);
+}
+$('save').onclick=()=>saveRoute(false);$('saveFav').onclick=()=>saveRoute(true);
+$('fFav').onclick=()=>{filt='fav';store.set('gv_filt',filt);listSaved()};$('fAll').onclick=()=>{filt='all';store.set('gv_filt',filt);listSaved()};
+$('goFav').onclick=()=>{filt='fav';store.set('gv_filt',filt);listSaved();$('savedSec').scrollIntoView({behavior:'smooth',block:'start'})};
+let pendingDel=null;
 $('list').onclick=e=>{
   const b=e.target.closest('button');if(!b)return;
-  if(b.dataset.x!=null){saved.splice(+b.dataset.x,1);store.set('gv_saved',saved);listSaved();return}
+  if(b.dataset.f!=null){const s=saved[+b.dataset.f];s.fav=!s.fav;persist();return}
+  if(b.dataset.x!=null){const i=+b.dataset.x;
+    if(pendingDel!==i){pendingDel=i;b.textContent='Suppr. ?';setTimeout(()=>{if(pendingDel===i){pendingDel=null;listSaved()}},3000);return}
+    pendingDel=null;saved.splice(i,1);persist();return}
   const s=saved[+(b.dataset.o??b.dataset.g)];if(!s)return;
   if(b.dataset.g!=null){download(s.name,s.a);return}
   last=Object.assign({},s.a,{pts:s.a.pts.map(p=>L.latLng(p[0],p[1]))});
   if(!last.loop){setMode('pts');pts=last.pts.slice();drawMarkers()}else{setMode('loop');setLoopStart(last.pts[0])}
-  drawRoute(last);render(last);map.fitBounds(L.latLngBounds(last.coords.map(c=>[c[1],c[0]])),{padding:[20,20]});msg('');
+  drawRoute(last);render(last);$('rName').value='';map.fitBounds(L.latLngBounds(last.coords.map(c=>[c[1],c[0]])),{padding:[20,20]});msg(`« ${s.name} » ouvert.`);
+  if(innerWidth<=800)window.scrollTo({top:0,behavior:'smooth'});
 };
 
 $('lvl').value=store.get('gv_lvl','1');$('spd').value=store.get('gv_spd','20');$('vam').value=store.get('gv_vam','600');
