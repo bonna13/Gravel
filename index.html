@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Itinéraire Gravel</title>
-<meta name="claude:search" content="Planificateur d'itinéraires vélo gravel sur carte, dans l'esprit de Komoot en plus simple. On place des points ou on génère une boucle d'une distance donnée, on dose la part de chemins, puis on lit distance, dénivelé, profil d'altitude, surfaces et durée estimée, avec export GPX et parcours enregistrés.">
+<meta name="claude:search" content="Planificateur d'itinéraires vélo gravel sur carte, dans l'esprit de Komoot en plus simple. On place des points ou on génère une boucle d'une distance donnée, on dose la part de chemins, puis on lit distance, dénivelé, profil d'altitude, surfaces et durée estimée, avec export GPX, parcours enregistrés et un domicile mémorisé comme point de départ.">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -57,6 +57,8 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
 .msg{font-size:14px;padding:8px 10px;border-radius:8px;background:light-dark(#fdeef6,#3a1428);margin:8px 0;display:none}
 .wp{background:var(--acc);color:#fff;border:2px solid #fff;border-radius:50%;width:26px!important;height:26px!important;display:grid;place-items:center;font:700 13px Overpass,sans-serif;box-shadow:0 1px 4px #0006}
 .wp.home{background:#13242e}
+.wp.house{background:#2f7d4f;border-radius:6px}
+.picking #map{cursor:crosshair}
 @media(max-width:800px){.app{grid-template-columns:1fr;grid-template-rows:55dvh auto;height:auto}#map{height:55dvh}.side{border-left:0;border-top:1px solid var(--line)}}
 </style>
 <div class="app">
@@ -64,6 +66,12 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
   <aside class="side">
     <h1>Itinéraire gravel</h1>
     <p class="sub">Calcul BRouter · fond CyclOSM (OpenStreetMap)</p>
+
+    <div class="sec" style="margin-top:0;border-top:0;padding-top:0">
+      <h2>Maison</h2>
+      <p class="hint" id="homeTxt">Aucun domicile enregistré.</p>
+      <div class="row"><button class="btn" id="setHome">Définir ma maison</button><button class="btn" id="fromHome">Partir de la maison</button><button class="btn" id="toHome">Rentrer à la maison</button></div>
+    </div>
 
     <div class="tabs">
       <button class="btn on" id="tPts">Points</button>
@@ -142,6 +150,7 @@ const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v)
 const map=L.map('map',{zoomControl:true}).setView([43.8128,4.9897],12);
 L.tileLayer('https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png',{maxZoom:20,attribution:'&copy; contributeurs <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · CyclOSM · routage BRouter'}).addTo(map);
 
+let home=store.get('gv_home',null),homeMarker=null,picking=false;
 let mode='pts',pts=[],markers=[],routeLayer=L.layerGroup().addTo(map),hover=null,last=null,loopStart=null,loopMarker=null;
 
 function icon(i,home){return L.divIcon({className:'',html:`<div class="wp${home?' home':''}">${home?'D':i+1}</div>`,iconSize:[26,26],iconAnchor:[13,13]})}
@@ -159,7 +168,23 @@ function setLoopStart(ll){
   loopMarker=L.marker(ll,{icon:icon(0,true),draggable:true}).addTo(map);
   loopMarker.on('dragend',e=>loopStart=e.target.getLatLng());
 }
+function showHome(){
+  if(homeMarker){map.removeLayer(homeMarker);homeMarker=null}
+  $('fromHome').disabled=$('toHome').disabled=!home;
+  if(!home){$('homeTxt').textContent='Aucun domicile enregistré.';return}
+  homeMarker=L.marker(home,{icon:L.divIcon({className:'',html:'<div class="wp house">M</div>',iconSize:[26,26],iconAnchor:[13,13]}),zIndexOffset:-100,interactive:false}).addTo(map);
+  $('homeTxt').textContent=`Domicile enregistré (${home[0].toFixed(5)}, ${home[1].toFixed(5)}) sur cet appareil.`;
+}
+$('setHome').onclick=()=>{picking=!picking;document.body.classList.toggle('picking',picking);
+  $('setHome').classList.toggle('on',picking);
+  msg(picking?'Touche la carte à l\'emplacement de ta maison.':'')};
+$('fromHome').onclick=()=>{if(!home)return;const ll=L.latLng(home[0],home[1]);
+  if(mode==='pts'){pts.length&&pts[0].equals(ll)||pts.unshift(ll);drawMarkers();route()}else setLoopStart(ll);
+  map.setView(ll,Math.max(map.getZoom(),12))};
+$('toHome').onclick=()=>{if(!home)return;setMode('pts');pts.push(L.latLng(home[0],home[1]));drawMarkers();route()};
 map.on('click',e=>{
+  if(picking){home=[e.latlng.lat,e.latlng.lng];store.set('gv_home',home);picking=false;
+    document.body.classList.remove('picking');$('setHome').classList.remove('on');showHome();msg('Maison enregistrée.');return}
   if(mode==='pts'){pts.push(e.latlng);drawMarkers();route()}
   else setLoopStart(e.latlng);
 });
@@ -168,7 +193,7 @@ function setMode(m){
   mode=m;$('tPts').classList.toggle('on',m==='pts');$('tLoop').classList.toggle('on',m==='loop');
   $('pPts').hidden=m!=='pts';$('pLoop').hidden=m!=='loop';
   if(m==='pts'){if(loopMarker){map.removeLayer(loopMarker);loopMarker=null}drawMarkers()}
-  else{drawMarkers();if(!loopStart&&pts[0])setLoopStart(pts[0]);else if(loopStart)setLoopStart(loopStart)}
+  else{drawMarkers();if(!loopStart&&home)setLoopStart(L.latLng(home[0],home[1]));else if(!loopStart&&pts[0])setLoopStart(pts[0]);else if(loopStart)setLoopStart(loopStart)}
 }
 $('tPts').onclick=()=>setMode('pts');$('tLoop').onclick=()=>setMode('loop');
 $('undo').onclick=()=>{pts.pop();drawMarkers();route()};
@@ -343,7 +368,7 @@ $('list').onclick=e=>{
 };
 
 $('lvl').value=store.get('gv_lvl','1');$('spd').value=store.get('gv_spd','20');$('vam').value=store.get('gv_vam','600');
-lvlTxt();listSaved();
+lvlTxt();listSaved();showHome();if(home)map.setView(home,12);
 }
 </script>
 </body>
