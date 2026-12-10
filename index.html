@@ -62,6 +62,8 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
 .seg{display:grid;grid-template-columns:minmax(0,1.2fr) repeat(3,minmax(0,1fr));gap:4px;align-items:center;margin:6px 0}
 .seg span{font-size:14px}
 .seg button{min-height:40px;padding:4px 2px;font-size:12px;border-radius:8px}
+.score{display:flex;gap:12px;align-items:center;margin:4px 0 6px}
+.score>b{flex:none;font-size:24px;font-weight:800;white-space:nowrap;padding:4px 12px;border-radius:10px;color:#fff;background:var(--sc,#6b7780)}
 .safe{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
 .safe input{width:22px;height:22px;accent-color:var(--acc);flex:none;margin-top:2px}
 @media(max-width:800px){.app{grid-template-columns:1fr;grid-template-rows:55dvh auto;height:auto}#map{height:55dvh}.side{border-left:0;border-top:1px solid var(--line)}}
@@ -123,6 +125,11 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
       <h2>Surfaces</h2>
       <div class="bar" id="sBar"></div>
       <div class="leg" id="sLeg"></div>
+      <h2 style="margin-top:14px">Types de voie</h2>
+      <div class="score"><b id="scoreV">–</b><span><b id="scoreL"></b><br><small>Note Safe : moyenne des types de voie pondérée par la distance</small></span></div>
+      <div class="bar" id="rBar"></div>
+      <div class="leg" id="rLeg"></div>
+      <details class="hint"><summary>Barème de la note</summary><p id="scaleTxt"></p></details>
       <div class="row" style="margin-top:12px"><button class="btn pri" id="gpx">Exporter GPX</button><button class="btn" id="save">Enregistrer</button></div>
     </div>
 
@@ -273,15 +280,36 @@ function classify(tags){
   if(h==='path'||h==='bridleway'||h==='footway')return'dirt';
   return'unk';
 }
+const ROADS=[
+  {k:'cyc',n:'Piste cyclable / voie verte',h:'#1f8a4c',s:10},
+  {k:'trk',n:'Chemin de campagne / piste',h:'#c98a2b',s:9},
+  {k:'pth',n:'Sentier',h:'#7a4a1e',s:8},
+  {k:'lane',n:'Route avec bande cyclable',h:'#5aa0c8',s:7},
+  {k:'sml',n:'Petite route / rue',h:'#8a9aa3',s:6},
+  {k:'ter',n:'Route secondaire (D)',h:'#e07b39',s:3},
+  {k:'big',n:'Grand axe',h:'#c0392b',s:0},
+  {k:'oth',n:'Autre / non renseigné',h:'#b9c2c6',s:5}];
+function roadType(tags){
+  const t={};tags.split(' ').forEach(kv=>{const i=kv.indexOf('=');if(i>0)t[kv.slice(0,i)]=kv.slice(i+1)});
+  const h=t.highway||'';
+  if(h==='cycleway'||t.bicycle_road==='yes'||/^(track)$/.test(t.cycleway||'')||((h==='path'||h==='track'||h==='footway')&&t.bicycle==='designated'))return'cyc';
+  if(h==='track')return'trk';
+  if(/^(path|footway|bridleway|pedestrian|steps)$/.test(h))return'pth';
+  if(/^(motorway|trunk|primary|secondary)(_link)?$/.test(h))return'big';
+  const lane=/^(lane|track|shared_lane)$/.test(t.cycleway||'')||/^(lane|track)$/.test(t['cycleway:right']||'')||/^(lane|track)$/.test(t['cycleway:left']||'');
+  if(/^tertiary(_link)?$/.test(h))return lane?'lane':'ter';
+  if(/^(unclassified|residential|service|living_street|road)$/.test(h))return lane?'lane':'sml';
+  return'oth';
+}
 function hav(a,b){const R=6371008.8,r=Math.PI/180,dLa=(b[1]-a[1])*r,dLo=(b[0]-a[0])*r;const x=Math.sin(dLa/2)**2+Math.cos(a[1]*r)*Math.cos(b[1]*r)*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
 
 function analyse(gj){
   const f=gj.features[0],p=f.properties,coords=f.geometry.coordinates;
   const msgs=p.messages||[];const head=msgs[0]||[];const iD=head.indexOf('Distance'),iT=head.indexOf('WayTags'),iLo=head.indexOf('Longitude'),iLa=head.indexOf('Latitude');
-  const surf={asph:0,grav:0,dirt:0,unk:0};const segs=[];
-  for(let i=1;i<msgs.length;i++){const m=msgs[i];const k=classify(m[iT]||'');surf[k]+=+m[iD];segs.push({k,lon:+m[iLo]/1e6,lat:+m[iLa]/1e6})}
+  const surf={asph:0,grav:0,dirt:0,unk:0};const segs=[];const roads=Object.fromEntries(ROADS.map(x=>[x.k,0]));
+  for(let i=1;i<msgs.length;i++){const m=msgs[i];const k=classify(m[iT]||'');surf[k]+=+m[iD];roads[roadType(m[iT]||'')]+=+m[iD];segs.push({k,lon:+m[iLo]/1e6,lat:+m[iLa]/1e6})}
   const cum=[0];for(let i=1;i<coords.length;i++)cum.push(cum[i-1]+hav(coords[i-1],coords[i]));
-  return{coords,cum,surf,segs,len:+p['track-length'],up:+p['filtered ascend']};
+  return{coords,cum,surf,roads,segs,len:+p['track-length'],up:+p['filtered ascend']};
 }
 function segColor(a){ // couleur de chaque point du tracé selon le message BRouter qui le couvre
   const out=[];let s=0;
@@ -314,6 +342,15 @@ function render(a){
   const tot=Object.values(a.surf).reduce((x,y)=>x+y,0)||1;
   $('sBar').innerHTML=SURF.filter(s=>a.surf[s.k]>0).map(s=>`<i style="width:${a.surf[s.k]/tot*100}%;background:${s.c}"></i>`).join('');
   $('sLeg').innerHTML=SURF.map(s=>`<i style="background:${s.c}"></i><span>${s.n}</span><span class="n">${fmtKm(a.surf[s.k])}</span><span class="n">${(a.surf[s.k]/tot*100).toLocaleString('fr-FR',{maximumFractionDigits:1})} %</span>`).join('');
+  if(a.roads){
+    const rt=Object.values(a.roads).reduce((x,y)=>x+y,0)||1;
+    const sc=ROADS.reduce((x,R)=>x+a.roads[R.k]*R.s,0)/rt;
+    const lab=sc>=8?'Très sûr':sc>=6.5?'Plutôt sûr':sc>=5?'Mitigé':sc>=3.5?'Exposé':'Très exposé';
+    const col=sc>=8?'#1f8a4c':sc>=6.5?'#5c9a3a':sc>=5?'#c98a2b':sc>=3.5?'#e07b39':'#c0392b';
+    $('scoreV').textContent=sc.toLocaleString('fr-FR',{minimumFractionDigits:1,maximumFractionDigits:1})+' / 10';$('scoreV').style.setProperty('--sc',col);$('scoreL').textContent=lab;
+    $('rBar').innerHTML=ROADS.filter(R=>a.roads[R.k]>0).map(R=>`<i style="width:${a.roads[R.k]/rt*100}%;background:${R.h}"></i>`).join('');
+    $('rLeg').innerHTML=ROADS.filter(R=>a.roads[R.k]>0).map(R=>`<i style="background:${R.h}"></i><span>${R.n}</span><span class="n">${fmtKm(a.roads[R.k])}</span><span class="n">${(a.roads[R.k]/rt*100).toLocaleString('fr-FR',{maximumFractionDigits:1})} %</span>`).join('');
+  }else{$('scoreV').textContent='–';$('scoreL').textContent='Parcours enregistré avant cette fonction : recalcule-le.';$('rBar').innerHTML=$('rLeg').innerHTML=''}
   drawProf();
 }
 const svg=$('prof');
@@ -400,7 +437,7 @@ function listSaved(){
 }
 $('save').onclick=()=>{if(!last)return;
   const name=defName();
-  saved.unshift({name,a:{coords:last.coords,cum:last.cum,surf:last.surf,segs:last.segs,len:last.len,up:last.up,pts:(last.pts||[]).map(p=>[p.lat,p.lng]),prof:last.prof,loop:last.loop||null}});
+  saved.unshift({name,a:{coords:last.coords,cum:last.cum,surf:last.surf,roads:last.roads,segs:last.segs,len:last.len,up:last.up,pts:(last.pts||[]).map(p=>[p.lat,p.lng]),prof:last.prof,loop:last.loop||null}});
   store.set('gv_saved',saved);listSaved();msg('Parcours enregistré sur cet appareil.');
 };
 $('list').onclick=e=>{
@@ -414,6 +451,7 @@ $('list').onclick=e=>{
 };
 
 $('lvl').value=store.get('gv_lvl','1');$('spd').value=store.get('gv_spd','20');$('vam').value=store.get('gv_vam','600');
+$('scaleTxt').textContent=ROADS.map(R=>`${R.n} : ${R.s}`).join(' · ')+'. Le trafic réel n\'est pas connu : une petite route peut être fréquentée, une départementale calme.';
 lvlTxt();drawSurfPick();listSaved();showHome();if(home)map.setView(home,12);
 }
 </script>
