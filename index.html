@@ -244,12 +244,19 @@ async function profileId(){
   const js=await res.json();if(js.error)throw new Error(js.error);
   return profCache[key]=js.profileid;
 }
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function brouter(list,prof){
   const ll=list.map(p=>`${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join('|');
-  const r=await fetch(`https://brouter.de/brouter?lonlats=${ll}&profile=${prof}&alternativeidx=0&format=geojson`);
-  const t=await r.text();
-  if(!r.ok||t.trim()[0]!=='{')throw new Error(t.slice(0,200)||('HTTP '+r.status));
-  return JSON.parse(t);
+  const url=`https://brouter.de/brouter?lonlats=${ll}&profile=${prof}&alternativeidx=0&format=geojson`;
+  for(let k=0;;k++){
+    // le serveur public BRouter coupe les calculs quand il est chargé (« thread-priority-watchdog ») : on relance
+    const r=await fetch(url);const t=await r.text();
+    if(r.ok&&t.trim()[0]==='{')return JSON.parse(t);
+    const busy=/watchdog|killed|timeout|busy|503|429/i.test(t)||r.status>=500||r.status===429;
+    if(busy&&k<4){msg(`Serveur BRouter chargé, nouvel essai ${k+1}/4…`);await sleep(1500*(k+1));continue}
+    if(/profile|custom_/i.test(t))for(const x in profCache)delete profCache[x];
+    throw new Error(busy?'serveur BRouter surchargé, réessaie dans un instant.':(t.slice(0,200)||('HTTP '+r.status)));
+  }
 }
 function clearRoute(){routeLayer.clearLayers();$('res').hidden=true;last=null;msg('')}
 
@@ -338,7 +345,9 @@ function profMove(e){
 svg.addEventListener('pointermove',profMove);svg.addEventListener('touchmove',profMove,{passive:true});
 
 let seq=0;
-async function route(){
+let rT=null;
+function route(){clearTimeout(rT);rT=setTimeout(doRoute,350)}
+async function doRoute(){
   if(pts.length<2){clearRoute();return}
   const my=++seq;msg('Calcul en cours…');
   try{const gj=await brouter(pts,await profileId());if(my!==seq)return;last=analyse(gj);last.pts=pts.slice();last.prof=profile();drawRoute(last);render(last);msg('')}
