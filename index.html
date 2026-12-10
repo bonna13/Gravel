@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Itinéraire Gravel</title>
-<meta name="claude:search" content="Planificateur d'itinéraires vélo gravel sur carte, dans l'esprit de Komoot en plus simple. On place des points ou on génère une boucle d'une distance donnée, on dose la part de chemins, puis on lit distance, dénivelé, profil d'altitude, surfaces et durée estimée, avec export GPX, parcours enregistrés et un domicile mémorisé comme point de départ.">
+<meta name="claude:search" content="Planificateur d'itinéraires vélo gravel sur carte, dans l'esprit de Komoot en plus simple. On place des points ou on génère une boucle d'une distance donnée, on dose la part de chemins, puis on lit distance, dénivelé, profil d'altitude, surfaces et durée estimée, avec choix des surfaces à privilégier, mode Safe pistes cyclables, export GPX, parcours enregistrés et un domicile mémorisé comme point de départ.">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -59,6 +59,11 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
 .wp.home{background:#13242e}
 .wp.house{background:#2f7d4f;border-radius:6px}
 .picking #map{cursor:crosshair}
+.seg{display:grid;grid-template-columns:minmax(0,1.2fr) repeat(3,minmax(0,1fr));gap:4px;align-items:center;margin:6px 0}
+.seg span{font-size:14px}
+.seg button{min-height:40px;padding:4px 2px;font-size:12px;border-radius:8px}
+.safe{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+.safe input{width:22px;height:22px;accent-color:var(--acc);flex:none;margin-top:2px}
 @media(max-width:800px){.app{grid-template-columns:1fr;grid-template-rows:55dvh auto;height:auto}#map{height:55dvh}.side{border-left:0;border-top:1px solid var(--line)}}
 </style>
 <div class="app">
@@ -96,6 +101,13 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
       <input type="range" id="lvl" min="0" max="2" step="1" value="1" aria-label="Part de chemins">
       <div class="ticks"><span>Roulant</span><span>Mixte</span><span>Engagé</span></div>
       <p class="hint" id="lvlTxt"></p>
+    </div>
+
+    <div class="sec">
+      <h2>Surfaces à prioriser</h2>
+      <div id="surfPick"></div>
+      <p class="hint">Ces choix pèsent sur le calcul ; ils ne garantissent pas un tracé 100 % sur la surface choisie.</p>
+      <label class="safe" for="safe"><input type="checkbox" id="safe"><span><b>Safe</b><br><small>Privilégie au maximum pistes cyclables, voies vertes, itinéraires vélo et petites routes à faible trafic ; pénalise fortement les départementales et nationales.</small></span></label>
     </div>
 
     <div class="msg" id="msg"></div>
@@ -144,6 +156,7 @@ const SURF=[
   {k:'grav',n:'Gravier / compacté',c:'var(--grav)',h:'#c98a2b'},
   {k:'dirt',n:'Terre / sentier',c:'var(--dirt)',h:'#7a4a1e'},
   {k:'unk',n:'Non renseigné',c:'var(--unk)',h:'#b9c2c6'}];
+const BLOCK="# --- bloc ajout\u00e9 par Itin\u00e9raire Gravel ---\nassign gv_asph or surface=asphalt|concrete|paved|paving_stones|sett or tracktype=grade1 and surface= highway=primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|service|road|cycleway\nassign gv_grav or surface=gravel|fine_gravel|compacted|pebblestone|unpaved and surface= tracktype=grade2|grade3\nassign gv_dirt or surface=dirt|ground|earth|grass|mud|sand or tracktype=grade4|grade5 and surface= highway=path|bridleway|footway\nassign gv_surf switch gv_asph W_ASPH switch gv_grav W_GRAV switch gv_dirt W_DIRT 1\nassign gv_cyc or highway=cycleway or cycleway=track|lane|shared_lane or cycleway:right=track|lane or cycleway:left=track|lane or bicycle_road=yes or route_bicycle_icn=yes or route_bicycle_ncn=yes or route_bicycle_rcn=yes route_bicycle_lcn=yes\nassign gv_road switch gv_cyc 1 switch highway=trunk|trunk_link|primary|primary_link|secondary|secondary_link 20 switch highway=tertiary|tertiary_link 6 switch highway=unclassified|road 1.8 switch highway=residential|service|living_street 1.4 1\nassign gv_traf switch estimated_traffic_class=6|7 4 switch estimated_traffic_class=4|5 2.5 switch estimated_traffic_class=3 1.5 1\nassign gv_safe switch SAFE multiply gv_road gv_traf 1\nassign costfactor switch greater costfactor 9990 costfactor multiply costfactor multiply gv_surf gv_safe\n";
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 
@@ -204,9 +217,33 @@ function msg(t){const m=$('msg');m.textContent=t||'';m.style.display=t?'block':'
 function profile(){return PROFILES[+$('lvl').value].id}
 function lvlTxt(){$('lvlTxt').textContent=PROFILES[+$('lvl').value].txt}
 $('lvl').oninput=()=>{lvlTxt();store.set('gv_lvl',$('lvl').value)};
-$('lvl').onchange=()=>{if(mode==='pts')route();else if(last&&last.loop)genLoop(last.loop.bearing)};
+$('lvl').onchange=()=>reroute();
 ['spd','vam'].forEach(id=>$(id).onchange=()=>{store.set('gv_'+id,$(id).value);if(last)render(last)});
 
+const LEVELS=[{v:'p',n:'Privilégier',w:1},{v:'n',n:'Neutre',w:1.6},{v:'e',n:'Éviter',w:4}];
+let surfPref=store.get('gv_surf',{asph:'n',grav:'n',dirt:'n'});
+$('safe').checked=!!store.get('gv_safe',false);
+function drawSurfPick(){
+  $('surfPick').innerHTML=SURF.slice(0,3).map(s=>`<div class="seg"><span>${s.n}</span>${LEVELS.map(l=>`<button class="btn${surfPref[s.k]===l.v?' on':''}" data-k="${s.k}" data-v="${l.v}">${l.n}</button>`).join('')}</div>`).join('');
+}
+function reroute(){if(mode==='pts')route();else if(last&&last.loop)genLoop(last.loop.bearing)}
+$('surfPick').onclick=e=>{const b=e.target.closest('button');if(!b)return;surfPref[b.dataset.k]=b.dataset.v;store.set('gv_surf',surfPref);drawSurfPick();reroute()};
+$('safe').onchange=()=>{store.set('gv_safe',$('safe').checked);reroute()};
+const profCache={},brfCache={};
+async function profileId(){
+  const base=profile(),safe=$('safe').checked;
+  const neutral=['asph','grav','dirt'].every(k=>surfPref[k]==='n');
+  if(neutral&&!safe)return base;
+  const w=k=>LEVELS.find(l=>l.v===surfPref[k]).w;let wa=w('asph'),wg=w('grav'),wd=w('dirt');
+  const mn=Math.min(wa,wg,wd);wa/=mn;wg/=mn;wd/=mn;
+  const key=[base,wa,wg,wd,safe].join('|');if(profCache[key])return profCache[key];
+  if(!brfCache[base]){const r=await fetch(base+'.brf');if(!r.ok)throw new Error('profil '+base+' introuvable');brfCache[base]=await r.text()}
+  const t=brfCache[base];const i=t.indexOf('---context:node'),j=t.lastIndexOf('\n',i)+1;
+  const b=BLOCK.replace('W_ASPH',wa.toFixed(3)).replace('W_GRAV',wg.toFixed(3)).replace('W_DIRT',wd.toFixed(3)).replace('SAFE',safe?'true':'false');
+  const res=await fetch('https://brouter.de/brouter/profile',{method:'POST',body:t.slice(0,j)+b+'\n'+t.slice(j)});
+  const js=await res.json();if(js.error)throw new Error(js.error);
+  return profCache[key]=js.profileid;
+}
 async function brouter(list,prof){
   const ll=list.map(p=>`${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join('|');
   const r=await fetch(`https://brouter.de/brouter?lonlats=${ll}&profile=${prof}&alternativeidx=0&format=geojson`);
@@ -304,7 +341,7 @@ let seq=0;
 async function route(){
   if(pts.length<2){clearRoute();return}
   const my=++seq;msg('Calcul en cours…');
-  try{const gj=await brouter(pts,profile());if(my!==seq)return;last=analyse(gj);last.pts=pts.slice();last.prof=profile();drawRoute(last);render(last);msg('')}
+  try{const gj=await brouter(pts,await profileId());if(my!==seq)return;last=analyse(gj);last.pts=pts.slice();last.prof=profile();drawRoute(last);render(last);msg('')}
   catch(e){if(my===seq)msg('Calcul impossible : '+e.message)}
 }
 
@@ -323,7 +360,7 @@ async function genLoop(fixedBrg){
   try{
     let k=0.72,gj=null,a=null;
     for(let tries=0;tries<3;tries++){
-      gj=await brouter(loopPts(loopStart,target,brg,k),profile());if(my!==seq)return;a=analyse(gj);
+      gj=await brouter(loopPts(loopStart,target,brg,k),await profileId());if(my!==seq)return;a=analyse(gj);
       const ratio=a.len/target;if(Math.abs(ratio-1)<=0.08)break;k=k/ratio;
     }
     last=a;last.loop={bearing:brg,target};last.pts=[loopStart];last.prof=profile();drawRoute(a);render(a);
@@ -368,7 +405,7 @@ $('list').onclick=e=>{
 };
 
 $('lvl').value=store.get('gv_lvl','1');$('spd').value=store.get('gv_spd','20');$('vam').value=store.get('gv_vam','600');
-lvlTxt();listSaved();showHome();if(home)map.setView(home,12);
+lvlTxt();drawSurfPick();listSaved();showHome();if(home)map.setView(home,12);
 }
 </script>
 </body>
