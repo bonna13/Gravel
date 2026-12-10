@@ -4,19 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Itinéraire Gravel</title>
-<meta name="claude:search" content="Planificateur d'itinéraires vélo gravel sur carte, dans l'esprit de Komoot en plus simple. On place des points ou on génère une boucle d'une distance donnée, on dose la part de chemins, puis on lit distance, dénivelé, profil d'altitude, surfaces et durée estimée, avec choix des surfaces à privilégier, mode Safe pistes cyclables, export GPX, parcours enregistrés et un domicile mémorisé comme point de départ.">
+<meta name="claude:search" content="Planificateur d'itinéraires vélo gravel sur carte, dans l'esprit de Komoot en plus simple. On place des points ou on génère une boucle d'une distance donnée, on dose la part de chemins, puis on lit distance, dénivelé, profil d'altitude, surfaces et durée estimée, avec tracé coloré par type de voie ou surface, choix des surfaces à privilégier, mode Safe pistes cyclables, export GPX, parcours enregistrés et un domicile mémorisé comme point de départ.">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
 <style>
-/* VOICE: outil de terrain, net et calme
-   IDEA: une carte d'état-major avec sa légende en marge
-   PICTURE: la carte elle-même, tracé magenta coloré par surface
-   COLOUR and TYPE: terre #fbfbf2, encre #13242e, tracé #d6127e ; Overpass
+/* VOICE: appli sportive, nette et énergique
+   IDEA: une fiche d'activité vélo à côté de la carte
+   PICTURE: la carte elle-même, tracé coloré par type de voie
+   COLOUR and TYPE: blanc, gris anthracite #242428, orange vif #fc4c02 ; Inter
    LAYOUT: carte pleine largeur, panneau légende à droite (bas sur mobile) */
-:root{color-scheme:light dark;--bg:light-dark(#fbfbf2,#0d1c24);--panel:light-dark(#ffffff,#132a35);--ink:light-dark(#13242e,#e6eef0);--mute:light-dark(#5b6b72,#93a8b0);--line:light-dark(#dfe3d6,#24414e);--acc:#d6127e;--asph:#6b7780;--grav:#c98a2b;--dirt:#7a4a1e;--unk:#b9c2c6}
+:root{color-scheme:light dark;--bg:light-dark(#f7f7fa,#121212);--panel:light-dark(#ffffff,#1e1e1e);--ink:light-dark(#242428,#f0f0f5);--mute:light-dark(#6d6d78,#a0a0aa);--line:light-dark(#dfdfe8,#33333a);--acc:#fc4c02;--asph:#6b7780;--grav:#c98a2b;--dirt:#7a4a1e;--unk:#b9c2c6}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,-apple-system,'Helvetica Neue',Arial,sans-serif;overflow-x:clip}
 button,input,select{font:inherit;font-size:16px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
@@ -25,26 +25,31 @@ button,input,select{font:inherit;font-size:16px}
 <style>
 .app{display:grid;grid-template-columns:minmax(0,1fr) 380px;height:100dvh}
 #map{height:100%;background:#bfe3ee}
-.side{overflow-y:auto;border-left:1px solid var(--line);background:var(--panel);padding:16px 18px 40px}
-h1{font-size:24px;font-weight:800;line-height:1.05;margin:0 0 4px}
+.side{overflow-y:auto;border-left:1px solid var(--line);background:var(--bg);padding:16px 18px 40px}
+.side>.sec,.side>#pPts,.side>#pLoop{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px;margin-top:10px}
+h1{font-size:24px;font-weight:800;line-height:1.05;margin:0 0 4px;letter-spacing:-.01em}
+.top{margin:-16px -18px 14px;padding:14px 18px;border-bottom:3px solid var(--acc);background:var(--panel)}
 .sub{color:var(--mute);font-size:14px;margin:0 0 14px}
 .tabs{display:flex;gap:6px;margin-bottom:12px}
 .tabs button{flex:1}
-.btn{min-height:44px;padding:8px 12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;cursor:pointer;font-weight:600}
+.btn{min-height:44px;padding:8px 12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:4px;cursor:pointer;font-weight:600;transition:background .15s,border-color .15s}
+.btn:hover{border-color:var(--mute)}
 .btn.on,.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.pri:hover,.btn.on:hover{background:#e34402;border-color:#e34402}
 .btn:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
 .row>*{flex:1 1 auto}
 label{font-size:14px;color:var(--mute);display:block}
-input[type=number],input[type=text],select{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+input[type=number],input[type=text],select{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--ink)}
 input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
 .ticks{display:flex;justify-content:space-between;font-size:13px;color:var(--mute)}
 .hint{font-size:14px;color:var(--mute);margin:6px 0}
-.sec{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
+.sec{margin-top:14px}
 .sec h2{font-size:17px;margin:0 0 8px}
 .kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.kpi b{display:block;font-size:clamp(20px,5vw,26px);font-weight:800;white-space:nowrap}
+.kpi b{display:block;font-size:clamp(20px,5vw,26px);font-weight:700;white-space:nowrap;letter-spacing:-.02em}
 .kpi span{font-size:13px;color:var(--mute)}
+.kpis{border-bottom:1px solid var(--line);padding-bottom:10px}
 .bar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--line);margin:6px 0}
 .leg{display:grid;grid-template-columns:14px 1fr auto auto;gap:4px 8px;font-size:14px;align-items:center}
 .leg i{width:12px;height:12px;border-radius:3px}
@@ -54,33 +59,36 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
 .saved li{display:flex;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
 .saved li span{flex:1;font-size:14px}
 .saved .btn{min-height:40px;padding:6px 10px}
-.msg{font-size:14px;padding:8px 10px;border-radius:8px;background:light-dark(#fdeef6,#3a1428);margin:8px 0;display:none}
-.wp{background:var(--acc);color:#fff;border:2px solid #fff;border-radius:50%;width:26px!important;height:26px!important;display:grid;place-items:center;font:700 13px Overpass,sans-serif;box-shadow:0 1px 4px #0006}
-.wp.home{background:#13242e}
+.msg{font-size:14px;padding:8px 10px;border-radius:8px;background:light-dark(#fff1ea,#3a1d10);margin:8px 0;display:none}
+.wp{background:var(--acc);color:#fff;border:2px solid #fff;border-radius:50%;width:26px!important;height:26px!important;display:grid;place-items:center;font:700 13px Inter,Arial,sans-serif;box-shadow:0 1px 4px #0006}
+.wp.home{background:#242428}
 .wp.house{background:#2f7d4f;border-radius:6px}
 .picking #map{cursor:crosshair}
 .seg{display:grid;grid-template-columns:minmax(0,1.2fr) repeat(3,minmax(0,1fr));gap:4px;align-items:center;margin:6px 0}
 .seg span{font-size:14px}
 .seg button{min-height:40px;padding:4px 2px;font-size:12px;border-radius:8px}
+.mleg{background:var(--panel);color:var(--ink);padding:8px 10px;border-radius:6px;box-shadow:0 1px 6px #0004;font:12px/1.5 Inter,Arial,sans-serif;max-width:190px}
+.mleg b{display:block;font-size:12px;margin-bottom:2px}.mleg div{display:flex;gap:6px;align-items:center}.mleg i{width:14px;height:5px;border-radius:3px;flex:none}
 .score{display:flex;gap:12px;align-items:center;margin:4px 0 6px}
 .score>b{flex:none;font-size:24px;font-weight:800;white-space:nowrap;padding:4px 12px;border-radius:10px;color:#fff;background:var(--sc,#6b7780)}
 .safe{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
 .safe input{width:22px;height:22px;accent-color:var(--acc);flex:none;margin-top:2px}
+@media(max-width:600px){.mleg{font-size:11px;max-width:150px;padding:6px 8px}.mleg i{width:10px}}
 @media(max-width:800px){.app{grid-template-columns:1fr;grid-template-rows:55dvh auto;height:auto}#map{height:55dvh}.side{border-left:0;border-top:1px solid var(--line)}}
 </style>
 <div class="app">
   <div id="map"></div>
   <aside class="side">
-    <h1>Itinéraire gravel</h1>
-    <p class="sub">Calcul BRouter · fond CyclOSM (OpenStreetMap)</p>
+    <div class="top"><h1>Itinéraire gravel</h1>
+    <p class="sub" style="margin:0">Calcul BRouter · fond CyclOSM (OpenStreetMap)</p></div>
 
-    <div class="sec" style="margin-top:0;border-top:0;padding-top:0">
+    <div class="sec" style="margin-top:0">
       <h2>Maison</h2>
       <p class="hint" id="homeTxt">Aucun domicile enregistré.</p>
       <div class="row"><button class="btn" id="setHome">Définir ma maison</button><button class="btn" id="fromHome">Partir de la maison</button><button class="btn" id="toHome">Rentrer à la maison</button></div>
     </div>
 
-    <div class="tabs">
+    <div class="tabs" style="margin-top:10px">
       <button class="btn on" id="tPts">Points</button>
       <button class="btn" id="tLoop">Boucle auto</button>
     </div>
@@ -122,6 +130,7 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
         <div class="kpi"><b id="kT">–</b><span>durée estimée</span></div>
       </div>
       <div class="fig"><svg id="prof" aria-label="Profil d'altitude"></svg></div>
+      <div class="row"><span style="flex:0 0 auto;font-size:14px;color:var(--mute)">Couleur du tracé</span><div class="tabs" style="margin:0;flex:1"><button class="btn" id="cRoad">Type de voie</button><button class="btn" id="cSurf">Surface</button></div></div>
       <h2>Surfaces</h2>
       <div class="bar" id="sBar"></div>
       <div class="leg" id="sLeg"></div>
@@ -265,7 +274,7 @@ async function brouter(list,prof){
     throw new Error(busy?'serveur BRouter surchargé, réessaie dans un instant.':(t.slice(0,200)||('HTTP '+r.status)));
   }
 }
-function clearRoute(){routeLayer.clearLayers();$('res').hidden=true;last=null;msg('')}
+function clearRoute(){routeLayer.clearLayers();if($('mleg'))$('mleg').style.display='none';$('res').hidden=true;last=null;msg('')}
 
 function classify(tags){
   const t={};tags.split(' ').forEach(kv=>{const i=kv.indexOf('=');if(i>0)t[kv.slice(0,i)]=kv.slice(i+1)});
@@ -281,14 +290,14 @@ function classify(tags){
   return'unk';
 }
 const ROADS=[
-  {k:'cyc',n:'Piste cyclable / voie verte',h:'#1f8a4c',s:10},
-  {k:'trk',n:'Chemin de campagne / piste',h:'#c98a2b',s:9},
+  {k:'cyc',n:'Piste cyclable / voie verte',h:'#1f9d55',s:10},
+  {k:'trk',n:'Chemin de campagne / piste',h:'#e0a000',s:9},
   {k:'pth',n:'Sentier',h:'#7a4a1e',s:8},
-  {k:'lane',n:'Route avec bande cyclable',h:'#5aa0c8',s:7},
-  {k:'sml',n:'Petite route / rue',h:'#8a9aa3',s:6},
-  {k:'ter',n:'Route secondaire (D)',h:'#e07b39',s:3},
-  {k:'big',n:'Grand axe',h:'#c0392b',s:0},
-  {k:'oth',n:'Autre / non renseigné',h:'#b9c2c6',s:5}];
+  {k:'lane',n:'Route avec bande cyclable',h:'#2b7bd1',s:7},
+  {k:'sml',n:'Petite route / rue',h:'#7f8c96',s:6},
+  {k:'ter',n:'Route secondaire (D)',h:'#ff7a1a',s:3},
+  {k:'big',n:'Grand axe',h:'#d7191c',s:0},
+  {k:'oth',n:'Autre / non renseigné',h:'#c4ccd0',s:5}];
 function roadType(tags){
   const t={};tags.split(' ').forEach(kv=>{const i=kv.indexOf('=');if(i>0)t[kv.slice(0,i)]=kv.slice(i+1)});
   const h=t.highway||'';
@@ -307,7 +316,7 @@ function analyse(gj){
   const f=gj.features[0],p=f.properties,coords=f.geometry.coordinates;
   const msgs=p.messages||[];const head=msgs[0]||[];const iD=head.indexOf('Distance'),iT=head.indexOf('WayTags'),iLo=head.indexOf('Longitude'),iLa=head.indexOf('Latitude');
   const surf={asph:0,grav:0,dirt:0,unk:0};const segs=[];const roads=Object.fromEntries(ROADS.map(x=>[x.k,0]));
-  for(let i=1;i<msgs.length;i++){const m=msgs[i];const k=classify(m[iT]||'');surf[k]+=+m[iD];roads[roadType(m[iT]||'')]+=+m[iD];segs.push({k,lon:+m[iLo]/1e6,lat:+m[iLa]/1e6})}
+  for(let i=1;i<msgs.length;i++){const m=msgs[i];const k=classify(m[iT]||'');surf[k]+=+m[iD];roads[roadType(m[iT]||'')]+=+m[iD];segs.push({k,r:roadType(m[iT]||''),lon:+m[iLo]/1e6,lat:+m[iLa]/1e6})}
   const cum=[0];for(let i=1;i<coords.length;i++)cum.push(cum[i-1]+hav(coords[i-1],coords[i]));
   return{coords,cum,surf,roads,segs,len:+p['track-length'],up:+p['filtered ascend']};
 }
@@ -315,22 +324,22 @@ function segColor(a){ // couleur de chaque point du tracé selon le message BRou
   const out=[];let s=0;
   for(let i=0;i<a.coords.length;i++){
     const c=a.coords[i],g=a.segs[s];
-    out.push(g?g.k:'unk');
+    out.push(g?(colorBy==='road'?(g.r||'oth'):g.k):(colorBy==='road'?'oth':'unk'));
     if(g&&i>0&&Math.abs(g.lon-c[0])<2e-6&&Math.abs(g.lat-c[1])<2e-6&&s<a.segs.length-1)s++;
   }
   return out;
 }
 function drawRoute(a){
   routeLayer.clearLayers();
-  const col=segColor(a);const hex=Object.fromEntries(SURF.map(s=>[s.k,s.h]));
+  const col=segColor(a);const hex=Object.fromEntries((colorBy==='road'?ROADS:SURF).map(s=>[s.k,s.h]));
   const all=a.coords.map(c=>[c[1],c[0]]);
   L.polyline(all,{color:'#fff',weight:9,opacity:.9}).addTo(routeLayer);
   let start=0;
   for(let i=1;i<=all.length;i++){
     if(i===all.length||col[i]!==col[start]){L.polyline(all.slice(start,i+1),{color:hex[col[start]],weight:5}).addTo(routeLayer);start=i}
   }
-  L.polyline(all,{color:'#d6127e',weight:2,opacity:.9,dashArray:'1 9'}).addTo(routeLayer);
-  hover=L.circleMarker(all[0],{radius:7,color:'#fff',weight:3,fillColor:'#d6127e',fillOpacity:1,opacity:0}).addTo(routeLayer);
+  mapLegend(a);
+  hover=L.circleMarker(all[0],{radius:7,color:'#fff',weight:3,fillColor:'#fc4c02',fillOpacity:1,opacity:0}).addTo(routeLayer);
   hover.setStyle({fillOpacity:0});
 }
 const fmtKm=m=>(m/1000).toLocaleString('fr-FR',{minimumFractionDigits:1,maximumFractionDigits:1})+' km';
@@ -364,7 +373,7 @@ function drawProf(){
   const area=path+`L${W-4},${H-B}L${L0},${H-B}Z`;
   const km=a.cum[a.cum.length-1]/1000;const tick=km>80?20:km>30?10:km>12?5:km>5?2:1;let xt='';
   for(let k=0;k<=km;k+=tick)xt+=`<text x="${X(k*1000)}" y="${H-4}" font-size="11" text-anchor="middle" fill="currentColor" opacity=".6">${k}</text>`;
-  svg.innerHTML=`<path d="${area}" fill="#d6127e" opacity=".18"/><path d="${path}" fill="none" stroke="#d6127e" stroke-width="2"/>
+  svg.innerHTML=`<path d="${area}" fill="#fc4c02" opacity=".18"/><path d="${path}" fill="none" stroke="#fc4c02" stroke-width="2"/>
   <text x="2" y="${Y(hi)+10}" font-size="11" fill="currentColor" opacity=".6">${hi} m</text><text x="2" y="${Y(lo)}" font-size="11" fill="currentColor" opacity=".6">${lo} m</text>
   ${xt}<line id="cur" y1="${T}" y2="${H-B}" stroke="currentColor" opacity="0"/><text id="curT" y="${T+12}" font-size="12" fill="currentColor"></text>`;
   svg._X=X;svg._L0=L0;svg._W=W;
@@ -381,6 +390,15 @@ function profMove(e){
 }
 svg.addEventListener('pointermove',profMove);svg.addEventListener('touchmove',profMove,{passive:true});
 
+let colorBy=store.get('gv_color','road');
+function setColor(c){colorBy=c;store.set('gv_color',c);$('cRoad').classList.toggle('on',c==='road');$('cSurf').classList.toggle('on',c==='surf');if(last)drawRoute(last)}
+$('cRoad').onclick=()=>setColor('road');$('cSurf').onclick=()=>setColor('surf');
+const legCtl=L.control({position:'bottomleft'});legCtl.onAdd=()=>{const d=L.DomUtil.create('div','mleg');d.id='mleg';L.DomEvent.disableClickPropagation(d);return d};legCtl.addTo(map);
+function mapLegend(a){
+  const el=$('mleg');if(!el)return;const list=colorBy==='road'?ROADS:SURF;const src=colorBy==='road'?a.roads:a.surf;
+  const used=list.filter(x=>!src||src[x.k]>0);
+  el.innerHTML=`<b>${colorBy==='road'?'Type de voie':'Surface'}</b>`+used.map(x=>`<div><i style="background:${x.h}"></i>${esc(x.n)}</div>`).join('');el.style.display='block';
+}
 let seq=0;
 let rT=null;
 function route(){clearTimeout(rT);rT=setTimeout(doRoute,350)}
@@ -452,6 +470,7 @@ $('list').onclick=e=>{
 
 $('lvl').value=store.get('gv_lvl','1');$('spd').value=store.get('gv_spd','20');$('vam').value=store.get('gv_vam','600');
 $('scaleTxt').textContent=ROADS.map(R=>`${R.n} : ${R.s}`).join(' · ')+'. Le trafic réel n\'est pas connu : une petite route peut être fréquentée, une départementale calme.';
+setColor(colorBy);if($('mleg'))$('mleg').style.display='none';
 lvlTxt();drawSurfPick();listSaved();showHome();if(home)map.setView(home,12);
 }
 </script>
